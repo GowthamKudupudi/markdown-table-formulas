@@ -83,3 +83,6 @@ Functions include `SUM`, `VSUM`, `AVERAGE`, `MIN`, `MAX`, `COUNT`, `ROUND`, `ABS
 
 <img src="https://assets.nano.org/img/badge-blue.svg" style="width:7mm;position:relative;bottom:-1mm"/> XNO
 [nano_3i6jsqrbeyr35yxr1htdhkpfksz7amx77589h13waj3reaziwxrjsk75z8q7](img/xno.jpg)
+
+<img src="https://www.getmonero.org/img/logo-list.svg" style="width:7mm;position:relative;bottom:-1mm"/> XMR
+[8BRRsGD6HVU24VfRgAUgKYE8xfktLyuQFSqQkSaPp9EJTDJPLaDJUXR2TEqYLRNtQ39URBKjpcUhKVPRHvn3xeGULip7kfw](img/xmr.jpg)
