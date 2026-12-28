@@ -1,10 +1,10 @@
-# markdown-table-formulas 
+<h1>markdown-table-formulas 
 <span style="position: absolute;top:2mm;right:2mm;" align="absmiddle">&nbsp;
 <a href="https://github.com/GowthamKudupudi/markdown-table-formulas">
 	<img src="//https://raw.githubusercontent.com/GowthamKudupudi/Texject/refs/heads/master/img/github.svg" style="height:10mm;" align="absmiddle"/></a>
 <a href="https://www.reddit.com/r/emacs/s/FpgoUahrEE">
 	<img src="https://raw.githubusercontent.com/GowthamKudupudi/Texject/refs/heads/master/img/reddit.svg" style="height:10mm;" align="absmiddle"/></a>
-</span>
+</span></h1>
 
 Evaluate spreadsheet-style formulas in Markdown pipe tables in place using `TBLFM` comments, without converting to Org mode.
 
