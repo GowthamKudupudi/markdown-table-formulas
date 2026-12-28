@@ -1694,8 +1694,8 @@ is always a matrix (or a scalar, if the expression was scalar)."
 
 (defvar markdown-table-formulas-mode-map
   (let ((map (make-sparse-keymap)))
-    (define-key map (kbd "C-c C-x f") #'markdown-table-formulas-evaluate)
-    (define-key map (kbd "C-c C-x F") #'markdown-table-formulas-evaluate-buffer)
+    (define-key map (kbd "C-c C-c") #'markdown-table-formulas-evaluate)
+    (define-key map (kbd "C-S-c C-S-c") #'markdown-table-formulas-evaluate-buffer)
     map)
   "Keymap for `markdown-table-formulas-mode'.")
 

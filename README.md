@@ -43,8 +43,8 @@ Add a `TBLFM` HTML comment immediately after a table, then evaluate it:
 
 Commands:
 
-- `M-x markdown-table-formulas-evaluate` (`C-c C-x f`) — evaluate table at point
-- `M-x markdown-table-formulas-evaluate-buffer` (`C-c C-x F`) — evaluate all tables in buffer
+- `M-x markdown-table-formulas-evaluate` (`C-c C-c`) — evaluate table at point
+- `M-x markdown-table-formulas-evaluate-buffer` (`S-C-c S-C-c`) — evaluate all tables in buffer
 
 ## Syntax
 
