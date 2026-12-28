@@ -46,6 +46,8 @@ Commands:
 - `M-x markdown-table-formulas-evaluate` (`C-c C-c`) — evaluate table at point
 - `M-x markdown-table-formulas-evaluate-buffer` (`S-C-c S-C-c`) — evaluate all tables in buffer
 
+Hideshow (`hs-minor-mode`) treats all HTML comments as foldable. When `markdown-table-formulas-mode` is enabled, multi-line TBLFM comments are folded automatically, and TBLFM formulas are syntax-highlighted. Press `TAB` on an HTML comment to collapse or expand it.
+
 ## Syntax
 
 Formulas are separated by `;` or `::`. Multi-line comments are supported:

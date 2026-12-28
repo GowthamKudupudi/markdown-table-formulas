@@ -78,12 +78,20 @@
 ;; Commands:
 ;;   M-x markdown-table-formulas-evaluate
 ;;   M-x markdown-table-formulas-evaluate-buffer
+;;   M-x markdown-table-formulas-toggle
 ;;   M-x markdown-table-formulas-mode
 ;;
 ;;; Code:
 
 (require 'cl-lib)
+(require 'hideshow)
+(require 'rx)
 (require 'subr-x)
+
+;; Hideshow folds HTML comments.  Markdown has no hideshow block
+;; syntax, so use a block-start regexp that never matches.
+(add-to-list 'hs-special-modes-alist
+             '(markdown-mode "\\`hs-no-block\\'" "-->" "<!--" nil nil))
 
 (defgroup markdown-table-formulas nil
   "Formulas in Markdown pipe tables."
@@ -92,6 +100,51 @@
 (defcustom markdown-table-formulas-number-format "%.10g"
   "Format string used for numeric formula results."
   :type 'string)
+
+(defface markdown-table-formulas-delimiter-face
+  '((t (:inherit font-lock-comment-delimiter-face)))
+  "Face for HTML comment delimiters in TBLFM comments."
+  :group 'markdown-table-formulas)
+
+(defface markdown-table-formulas-keyword-face
+  '((t (:inherit font-lock-keyword-face)))
+  "Face for the TBLFM keyword."
+  :group 'markdown-table-formulas)
+
+(defface markdown-table-formulas-function-face
+  '((t (:inherit font-lock-function-name-face)))
+  "Face for function names in TBLFM formulas."
+  :group 'markdown-table-formulas)
+
+(defface markdown-table-formulas-reference-face
+  '((t (:inherit font-lock-variable-name-face)))
+  "Face for cell references and variables in TBLFM formulas."
+  :group 'markdown-table-formulas)
+
+(defface markdown-table-formulas-column-face
+  '((t (:inherit font-lock-type-face)))
+  "Face for `$' column markers in TBLFM formulas."
+  :group 'markdown-table-formulas)
+
+(defface markdown-table-formulas-row-face
+  '((t (:inherit font-lock-constant-face)))
+  "Face for `@' row markers in TBLFM formulas."
+  :group 'markdown-table-formulas)
+
+(defface markdown-table-formulas-constant-face
+  '((t (:inherit font-lock-constant-face)))
+  "Face for numbers and constants in TBLFM formulas."
+  :group 'markdown-table-formulas)
+
+(defface markdown-table-formulas-string-face
+  '((t (:inherit font-lock-string-face)))
+  "Face for string literals in TBLFM formulas."
+  :group 'markdown-table-formulas)
+
+(defface markdown-table-formulas-operator-face
+  '((t (:inherit font-lock-builtin-face)))
+  "Face for operators and punctuation in TBLFM formulas."
+  :group 'markdown-table-formulas)
 
 (define-error 'markdown-table-formulas-error "Markdown table formula error")
 
@@ -1692,8 +1745,114 @@ is always a matrix (or a scalar, if the expression was scalar)."
                (length tables)
                (if (= (length tables) 1) "" "s")))))
 
+(declare-function markdown-cycle "markdown-mode")
+
+(defconst markdown-table-formulas--font-lock-command-regexp
+  "\\(<!--\\)\\([ \t]*\\)\\(TBLFM:\\)"
+  "Regexp matching the opening of a TBLFM comment.")
+
+(defconst markdown-table-formulas--font-lock-token-regexp
+  (rx
+   (or
+    ;; 1: string literal
+    (group (seq "\"" (zero-or-more (or (seq "\\" anychar)
+                                       (not (any "\"\\\n")))) "\""))
+    ;; 2: closing HTML comment delimiter
+    (group "-->")
+    ;; 3, 4: function name and opening parenthesis
+    (seq (group (seq (any "A-Za-z_") (zero-or-more (any "A-Za-z0-9_"))))
+         (group "("))
+    ;; 5: boolean and constant names
+    (seq (regexp "\\b")
+         (group (or (regexp "[Tt][Rr][Uu][Ee]")
+                    (regexp "[Ff][Aa][Ll][Ss][Ee]")
+                    (regexp "[Pp][Ii]")))
+         (regexp "\\b"))
+    ;; 6: number literal
+    (group (or (seq (one-or-more (any "0-9"))
+                    (optional "." (zero-or-more (any "0-9")))
+                    (optional (any "eE") (optional (any "+-"))
+                              (one-or-more (any "0-9"))))
+               (seq "." (one-or-more (any "0-9"))
+                    (optional (any "eE") (optional (any "+-"))
+                              (one-or-more (any "0-9"))))))
+    ;; 7: row marker
+    (group "@")
+    ;; 8: column marker
+    (group "$")
+    ;; 9: cell reference, variable name, or identifier
+    (group (seq (any "A-Za-z_") (zero-or-more (any "A-Za-z0-9_"))))
+    ;; 10: operator or punctuation
+    (group (or "<=" ">=" "<>" "!=" ".."
+               (any "+*/^&(),:=<>;.-")))))
+  "Regexp matching tokens inside a TBLFM comment body.")
+
+(defun markdown-table-formulas--font-lock-prepare ()
+  "Move to the start of a TBLFM body and return its comment end."
+  (let* ((body-start (match-end 0))
+         (end (save-match-data
+                (save-excursion
+                  (goto-char body-start)
+                  (when (search-forward "-->" nil t)
+                    (point))))))
+    (goto-char body-start)
+    (or end (line-end-position))))
+
+(defconst markdown-table-formulas-font-lock-keywords
+  `((,markdown-table-formulas--font-lock-command-regexp
+     ;; Opening delimiter and TBLFM keyword.
+     (1 'markdown-table-formulas-delimiter-face t t)
+     (3 'markdown-table-formulas-keyword-face t t)
+     ;; Tokens between the opening keyword and closing HTML delimiter.
+     (,markdown-table-formulas--font-lock-token-regexp
+      (markdown-table-formulas--font-lock-prepare)
+      nil
+      (1 'markdown-table-formulas-string-face t t)
+      (2 'markdown-table-formulas-delimiter-face t t)
+      (3 'markdown-table-formulas-function-face t t)
+      (4 'markdown-table-formulas-operator-face t t)
+      (5 'markdown-table-formulas-constant-face t t)
+      (6 'markdown-table-formulas-constant-face t t)
+      (7 'markdown-table-formulas-row-face t t)
+      (8 'markdown-table-formulas-column-face t t)
+      (9 'markdown-table-formulas-reference-face t t)
+      (10 'markdown-table-formulas-operator-face t t))))
+  "Font-lock keywords for TBLFM comments.")
+
+(defun markdown-table-formulas--font-lock-refresh ()
+  "Refresh font-lock in the current buffer."
+  (when font-lock-mode
+    (when (fboundp 'font-lock-flush)
+      (font-lock-flush))
+    (font-lock-ensure)))
+
+(defun markdown-table-formulas--comment-beg ()
+  "Return the beginning of the HTML comment at point, or nil."
+  (when (bound-and-true-p hs-minor-mode)
+    (or (nth 8 (syntax-ppss))
+        (car (hs-inside-comment-p)))))
+
+;;;###autoload
+(defun markdown-table-formulas-toggle ()
+  "Expand or collapse the HTML comment at point with hideshow.
+Outside an HTML comment, run `markdown-cycle' when available."
+  (interactive)
+  (let ((beg (markdown-table-formulas--comment-beg)))
+    (cond
+     ((and beg (hs-already-hidden-p))
+      (hs-show-block))
+     (beg
+      (save-excursion
+        (goto-char beg)
+        (hs-toggle-hiding)))
+     (t
+      (call-interactively (if (fboundp 'markdown-cycle)
+                              #'markdown-cycle
+                            #'indent-for-tab-command))))))
+
 (defvar markdown-table-formulas-mode-map
   (let ((map (make-sparse-keymap)))
+    (define-key map (kbd "TAB") #'markdown-table-formulas-toggle)
     (define-key map (kbd "C-c C-c") #'markdown-table-formulas-evaluate)
     (define-key map (kbd "C-S-c C-S-c") #'markdown-table-formulas-evaluate-buffer)
     map)
@@ -1702,9 +1861,27 @@ is always a matrix (or a scalar, if the expression was scalar)."
 ;;;###autoload
 (define-minor-mode markdown-table-formulas-mode
   "Minor mode for evaluating formulas in Markdown pipe tables.
+TBLFM comments are folded on enable with hideshow; press TAB on an
+HTML comment to collapse or expand it.
 \\{markdown-table-formulas-mode-map}"
   :lighter " MTF"
-  :keymap markdown-table-formulas-mode-map)
+  :keymap markdown-table-formulas-mode-map
+  (if markdown-table-formulas-mode
+      (progn
+        (font-lock-add-keywords nil
+                                markdown-table-formulas-font-lock-keywords)
+        (markdown-table-formulas--font-lock-refresh)
+        (hs-minor-mode 1)
+        (save-excursion
+          (let ((hs-c-start-regexp "<!--[ \t]*TBLFM:")
+                (inhibit-message t))
+            (hs-hide-all))))
+    (font-lock-remove-keywords nil
+                               markdown-table-formulas-font-lock-keywords)
+    (markdown-table-formulas--font-lock-refresh)
+    (when hs-minor-mode
+      (let ((inhibit-message t))
+        (hs-minor-mode -1)))))
 
 (provide 'markdown-table-formulas)
 ;;; markdown-table-formulas.el ends here
