@@ -30,9 +30,8 @@ The `mtf-` prefix is short for **Markdown Table Formulas**.
 | Widget |   2 |    10 |       |
 | Gadget |   3 |    20 |       |
 ````
-````markdown
 Put an `elisp` fenced code block under a `#### TBLFM` heading after a Markdown table:
-
+````markdown
 ### Ledger
 | Item   | Qty | Price | Total |
 |--------|----:|------:|------:|
@@ -91,7 +90,7 @@ Dynamic references use variables in the enclosing Elisp evaluation:
 (let ((row 2))
   (sett @row@3 99))         ; sets @2@3 to 99
 
-(sett @-1@1 @+1@+1)         ; sets last row, column 1 from @1@1
+(sett @-1@1 @+1@+1)         ; sets last row, column 1 to first row, column 1
 ```
 
 If a table has the same name as the first field in `@name@3`, the named
