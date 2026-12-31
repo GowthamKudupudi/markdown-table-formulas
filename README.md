@@ -40,7 +40,7 @@ Put an `elisp` fenced code block under a `#### TBLFM` heading after a Markdown t
 | Gadget |   3 |    20 |    60 |
 #### TBLFM
 ```elisp
-(sett @@4 (* @@2 @@3))
+(sett @4 (* @2 @3))
 ```
 ````
 
