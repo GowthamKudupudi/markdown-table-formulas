@@ -30,7 +30,8 @@ The `mtf-` prefix is short for **Markdown Table Formulas**.
 | Widget |   2 |    10 |       |
 | Gadget |   3 |    20 |       |
 ````
-Put an `elisp` fenced code block under a `#### TBLFM` heading after a Markdown table:
+Put an `elisp` fenced code block under a `#### TBLFM` heading after a Markdown
+table and do `C-c C-c`:
 ````markdown
 ### Ledger
 | Item   | Qty | Price | Total |
