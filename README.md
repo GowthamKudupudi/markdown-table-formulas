@@ -24,6 +24,7 @@ Evaluate Elisp formulas in Markdown pipe tables in place using fenced
 Put an `elisp` fenced code block under a `#### TBLFM` heading after a Markdown table:
 
 ````markdown
+### Ledger
 | Item   | Qty | Price | Total |
 |--------|----:|------:|------:|
 | Widget |   2 |    10 |       |
@@ -51,7 +52,8 @@ References use `@` notation:
 - `@Ledger@2@` — row 2 of `Ledger`
 - `@Ledger@@6` — column 6 of `Ledger`
 - `@@@6` — column 6 of all tables in the document, flattened in document order
-- Dynamic references: `@row@col` evaluates symbols `row` and `col`, and signed integers are offsets relative to a `sett` target cell, so `(sett @2@3 @-1@+1)` reads `@1@4`. A non-numeric first field followed by a numeric field is the static named-table current-row form (`@First@7`); for a dynamic row with a constant column, bind the column to a variable too (`@row@col`)
+- Dynamic row/column references: `@row@col` and `@row@3` evaluate Elisp variables as body row/column indices; a literal column number works without binding `col`
+- Relative references: signed integers are offsets from a `sett` target cell, so `(sett @2@3 @-1@+1)` sets cell `@2@3` to the value of cell `@1@4`, and errors if the referenced cell is out of range
 
 Table names come from the nearest heading above each table. All tables
 in the buffer participate in references, including cross-table reads
@@ -59,6 +61,21 @@ and writes.
 
 Numeric cells become numbers, other non-empty cells strings, and empty
 cells `0`. Slices and matrices are vectors; `@@` is row-major.
+
+Dynamic references use variables in the enclosing Elisp evaluation:
+
+```elisp
+(let ((row 3) (col 2))
+  (sett @row@col 3))        ; sets @3@2 to 3
+(let ((row 2))
+  (sett @row@3 99))         ; sets @2@3 to 99
+
+(sett @2@3 @-1@+1)          ; sets @2@3 from @1@4
+```
+
+If a table has the same name as the first field in `@name@3`, the named
+table reference takes precedence (table `name`, current row, column 3);
+use a different variable name to avoid that collision.
 
 Use `(sett TARGET VALUE)` to write table values or assign calculation
 variables:
@@ -130,15 +147,32 @@ and preserves the original order for ties.
 
 ````markdown
 | Item   | Qty |
-|--------|----:|
-| Widget |   2 |
+|--------|---^:|
 | Gadget |   4 |
+| Widget |   5 |
 | Bolt   |  10 |
 
 #### TBLFM
 ```elisp
 (deftsort @@2 (cell)
   (string-to-number cell))
+```
+````
+
+Here `^` on the `Qty` column marks ascending sort. To sort descending
+on another column, put `v` on that column:
+
+````markdown
+| Item   | Qty |
+|-------v|----:|
+| Widget |   5 |
+| Gadget |   4 |
+| Bolt   |  10 |
+
+#### TBLFM
+```elisp
+(deftsort @@1 (cell)
+  (string-to-char cell))
 ```
 ````
 

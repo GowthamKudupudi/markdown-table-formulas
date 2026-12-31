@@ -37,9 +37,11 @@
 ;;   @Ledger@@       entire body matrix of the Ledger table
 ;;   @@@6            column 6 of all tables, flattened in document order
 ;;
-;; References may be dynamic: `@row@col' evaluates symbols row/col as
-;; indices, and signed integers are offsets relative to the `sett'
-;; target cell, so `(sett @2@3 @-1@+1)' assigns the value of @1@4.
+;; References may be dynamic: `@row@col' and `@row@3' evaluate symbols
+;; row/col as indices, and signed integers are offsets relative to the
+;; `sett' target cell, so `(sett @2@3 @-1@+1)' assigns the value of
+;; @1@4.  If a table has the same name as the first field, the named
+;; table form takes precedence.
 ;;
 ;; Cells are numbers when numeric, strings otherwise, and empty cells
 ;; are 0.  `sett' is the assignment form: `(sett REF VALUE)' writes to
@@ -337,7 +339,7 @@ Return the table info plist."
                             (if (or (null best)
                                     (< (abs (- (plist-get (plist-get table :info)
                                                           :delimiter)
-                                                ln))
+                                               ln))
                                        (abs (- (plist-get (plist-get best :info)
                                                           :delimiter)
                                                ln))))
@@ -561,15 +563,6 @@ column across all tables; `@row@column' is an explicit body cell; and
          (let ((a (nth 0 parts))
                (b (nth 1 parts)))
            (cond
-            ((and (not (string-empty-p a))
-                  (not (string-empty-p b))
-                  (not (markdown-table-formulas--reference-integer-p a))
-                  (markdown-table-formulas--reference-integer-p b))
-             ;; Named table + column: omitted row means current row.
-             (let ((col (markdown-table-formulas--reference-index b)))
-               (when col
-                 (list :table a :all-tables nil
-                       :row 'current :col col :shape 'cell))))
             ((or (string-empty-p a)
                  (markdown-table-formulas--reference-integer-p a))
              (let ((row (unless (string-empty-p a)
@@ -688,7 +681,7 @@ KIND is `row', `col' or `table'.  Relative fields use
             (markdown-table-formulas--error
              "Unknown table reference: @%s" sym))))
        (_ (markdown-table-formulas--error
-          "Unknown dynamic reference field: %S" field))))
+           "Unknown dynamic reference field: %S" field))))
     (_
      (pcase (car field)
        (:empty nil)
@@ -734,28 +727,38 @@ KIND is `row', `col' or `table'.  Relative fields use
                :col (markdown-table-formulas--check-index col "Column")
                :shape 'cell)))
       (2
-       (let* ((row (markdown-table-formulas--field-point
-                    (nth 0 fields) 'row ctx))
-              (col (markdown-table-formulas--field-point
-                    (nth 1 fields) 'col ctx)))
-         (cond
-          ((and (null row) (null col))
-           (list :table nil :all-tables nil
-                 :row nil :col nil :shape 'matrix))
-          ((null col)
-           (list :table nil :all-tables nil
-                 :row (markdown-table-formulas--check-index row "Row")
-                 :col nil :shape 'row))
-          ((null row)
-           (list :table nil :all-tables nil
-                 :row nil
-                 :col (markdown-table-formulas--check-index col "Column")
-                 :shape 'column))
-          (t
-           (list :table nil :all-tables nil
-                 :row (markdown-table-formulas--check-index row "Row")
-                 :col (markdown-table-formulas--check-index col "Column")
-                 :shape 'cell)))))
+       (let* ((a (nth 0 fields))
+              (b (nth 1 fields)))
+         (if (eq (car a) :table)
+             ;; Named table + column: omitted row means current row.
+             (let ((table (markdown-table-formulas--field-point
+                           a 'table ctx))
+                   (col (markdown-table-formulas--field-point
+                         b 'col ctx)))
+               (list :table table :all-tables nil
+                     :row 'current
+                     :col (markdown-table-formulas--check-index col "Column")
+                     :shape 'cell))
+           (let ((row (markdown-table-formulas--field-point a 'row ctx))
+                 (col (markdown-table-formulas--field-point b 'col ctx)))
+             (cond
+              ((and (null row) (null col))
+               (list :table nil :all-tables nil
+                     :row nil :col nil :shape 'matrix))
+              ((null col)
+               (list :table nil :all-tables nil
+                     :row (markdown-table-formulas--check-index row "Row")
+                     :col nil :shape 'row))
+              ((null row)
+               (list :table nil :all-tables nil
+                     :row nil
+                     :col (markdown-table-formulas--check-index col "Column")
+                     :shape 'column))
+              (t
+               (list :table nil :all-tables nil
+                     :row (markdown-table-formulas--check-index row "Row")
+                     :col (markdown-table-formulas--check-index col "Column")
+                     :shape 'cell)))))))
       (3
        (let* ((table (markdown-table-formulas--field-point
                       (nth 0 fields) 'table ctx)))
@@ -795,7 +798,7 @@ KIND is `row', `col' or `table'.  Relative fields use
                      :col (markdown-table-formulas--check-index col "Column")
                      :shape 'cell))))))))))
 
-(defun markdown-table-formulas--base-from-reference (_ctx ref)
+(defun markdown-table-formulas--base-from-reference (ref)
   "Return (ROW . COL) base for REF, or nil when REF is not a cell."
   (pcase (plist-get ref :shape)
     ('cell
@@ -825,9 +828,17 @@ KIND is `row', `col' or `table'.  Relative fields use
                      (:abs `(cons :abs ,(cdr field)))
                      (:rel `(cons :rel ,(cdr field)))
                      (:name
-                      (if (and (= len 3) (= i 0))
-                          `(cons :table ',(cdr field))
-                        `(cons :name ,(cdr field))))
+                      (cond
+                       ((and (= len 3) (= i 0))
+                        `(cons :table ',(cdr field)))
+                       ((and (= len 2) (= i 0)
+                             (eq (car (nth 1 fields)) :abs))
+                        `(if (markdown-table-formulas--table-name-exists-p
+                              ,ctxvar ,(symbol-name (cdr field)))
+                             (cons :table ',(cdr field))
+                           (cons :name ,(cdr field))))
+                       (t
+                        `(cons :name ,(cdr field)))))
                      (_ (error "Invalid dynamic reference field: %S" field))))))
     (list 'markdown-table-formulas--dynamic-reference
           ctxvar
@@ -878,20 +889,28 @@ KIND is `row', `col' or `table'.  Relative fields use
        "No table has column %d" col))
     (apply #'vconcat columns)))
 
+(defun markdown-table-formulas--reference-target (ctx ref)
+  "Return (TABLE . ROW) resolved for REF in evaluation context CTX.
+TABLE is nil for all-tables references."
+  (let ((row (plist-get ref :row)))
+    (when (eq row 'current)
+      (setq row (markdown-table-formulas--current-row-index)))
+    (cons (if (plist-get ref :all-tables)
+              nil
+            (if (plist-get ref :table)
+                (markdown-table-formulas--find-table-by-name
+                 (plist-get ctx :tables)
+                 (plist-get ref :table))
+              (plist-get ctx :current)))
+          row)))
+
 (defun markdown-table-formulas--resolve-reference (ctx ref)
   "Resolve reference REF in evaluation context CTX to a value."
   (let* ((shape (plist-get ref :shape))
          (col (plist-get ref :col))
-         (row (plist-get ref :row))
-         (table (if (plist-get ref :all-tables)
-                    nil
-                  (if (plist-get ref :table)
-                      (markdown-table-formulas--find-table-by-name
-                       (plist-get ctx :tables)
-                       (plist-get ref :table))
-                    (plist-get ctx :current)))))
-    (when (eq row 'current)
-      (setq row (markdown-table-formulas--current-row-index)))
+         (target (markdown-table-formulas--reference-target ctx ref))
+         (table (car target))
+         (row (cdr target)))
     (pcase shape
       ('plane-column
        (markdown-table-formulas--resolve-plane-column
@@ -906,10 +925,6 @@ KIND is `row', `col' or `table'.  Relative fields use
        (markdown-table-formulas--matrix-values table))
       (_
        (markdown-table-formulas--error "Unknown reference shape: %S" shape)))))
-
-(defun markdown-table-formulas--mark-table-dirty (table)
-  "Mark TABLE as needing to be written back."
-  (plist-put table :dirty t))
 
 (defun markdown-table-formulas--assignment-values (value expected what)
   "Coerce assignment VALUE to a list of EXPECTED values for WHAT.
@@ -946,23 +961,17 @@ broadcast to all EXPECTED elements."
      table row col
      (markdown-table-formulas--escape-cell
       (markdown-table-formulas--to-string value)))
-    (markdown-table-formulas--mark-table-dirty table)
+    (plist-put table :dirty t)
     1))
 
 (defun markdown-table-formulas--store-reference (ctx ref value)
   "Store VALUE at reference REF in context CTX.  Return cells stored."
   (let* ((shape (plist-get ref :shape))
          (col (plist-get ref :col))
-         (row (plist-get ref :row))
          (tables (plist-get ctx :tables))
-         (table (if (plist-get ref :all-tables)
-                    nil
-                  (if (plist-get ref :table)
-                      (markdown-table-formulas--find-table-by-name
-                       tables (plist-get ref :table))
-                    (plist-get ctx :current)))))
-    (when (eq row 'current)
-      (setq row (markdown-table-formulas--current-row-index)))
+         (target (markdown-table-formulas--reference-target ctx ref))
+         (table (car target))
+         (row (cdr target)))
     (pcase shape
       ('plane-column
        (let* ((selected (markdown-table-formulas--tables-with-column tables col))
@@ -1199,113 +1208,43 @@ any argument is a vector."
               (aset out i (apply op scalars))))
           out)))))
 
-(defun markdown-table-formulas--v+ (&rest args)
-  "Vectorized `+' for formula evaluation."
-  (markdown-table-formulas--vectorized-apply #'+ args))
-(defun markdown-table-formulas--v- (&rest args)
-  "Vectorized `-' for formula evaluation."
-  (markdown-table-formulas--vectorized-apply #'- args))
-(defun markdown-table-formulas--v* (&rest args)
-  "Vectorized `*' for formula evaluation."
-  (markdown-table-formulas--vectorized-apply #'* args))
-(defun markdown-table-formulas--v/ (&rest args)
-  "Vectorized `/' for formula evaluation."
-  (markdown-table-formulas--vectorized-apply #'/ args))
-(defun markdown-table-formulas--v% (&rest args)
-  "Vectorized `%' for formula evaluation."
-  (markdown-table-formulas--vectorized-apply #'% args))
-(defun markdown-table-formulas--v1+ (&rest args)
-  "Vectorized `1+' for formula evaluation."
-  (markdown-table-formulas--vectorized-apply #'1+ args))
-(defun markdown-table-formulas--v1- (&rest args)
-  "Vectorized `1-' for formula evaluation."
-  (markdown-table-formulas--vectorized-apply #'1- args))
-(defun markdown-table-formulas--vabs (&rest args)
-  "Vectorized `abs' for formula evaluation."
-  (markdown-table-formulas--vectorized-apply #'abs args))
-(defun markdown-table-formulas--vmin (&rest args)
-  "Vectorized `min' for formula evaluation."
-  (markdown-table-formulas--vectorized-apply #'min args))
-(defun markdown-table-formulas--vmax (&rest args)
-  "Vectorized `max' for formula evaluation."
-  (markdown-table-formulas--vectorized-apply #'max args))
-(defun markdown-table-formulas--v< (&rest args)
-  "Vectorized `<' for formula evaluation."
-  (markdown-table-formulas--vectorized-apply #'< args))
-(defun markdown-table-formulas--v> (&rest args)
-  "Vectorized `>' for formula evaluation."
-  (markdown-table-formulas--vectorized-apply #'> args))
-(defun markdown-table-formulas--v<= (&rest args)
-  "Vectorized `<=' for formula evaluation."
-  (markdown-table-formulas--vectorized-apply #'<= args))
-(defun markdown-table-formulas--v>= (&rest args)
-  "Vectorized `>=' for formula evaluation."
-  (markdown-table-formulas--vectorized-apply #'>= args))
-(defun markdown-table-formulas--v= (&rest args)
-  "Vectorized `=' for formula evaluation."
-  (markdown-table-formulas--vectorized-apply #'= args))
-(defun markdown-table-formulas--v/= (&rest args)
-  "Vectorized `/=' for formula evaluation."
-  (markdown-table-formulas--vectorized-apply #'/= args))
-(defun markdown-table-formulas--vsqrt (&rest args)
-  "Vectorized `sqrt' for formula evaluation."
-  (markdown-table-formulas--vectorized-apply #'sqrt args))
-(defun markdown-table-formulas--vexpt (&rest args)
-  "Vectorized `expt' for formula evaluation."
-  (markdown-table-formulas--vectorized-apply #'expt args))
-(defun markdown-table-formulas--vfloor (&rest args)
-  "Vectorized `floor' for formula evaluation."
-  (markdown-table-formulas--vectorized-apply #'floor args))
-(defun markdown-table-formulas--vceiling (&rest args)
-  "Vectorized `ceiling' for formula evaluation."
-  (markdown-table-formulas--vectorized-apply #'ceiling args))
-(defun markdown-table-formulas--vround (&rest args)
-  "Vectorized `round' for formula evaluation."
-  (markdown-table-formulas--vectorized-apply #'round args))
-(defun markdown-table-formulas--vtruncate (&rest args)
-  "Vectorized `truncate' for formula evaluation."
-  (markdown-table-formulas--vectorized-apply #'truncate args))
+(defun markdown-table-formulas--vectorized-operator (operator)
+  "Return a function applying OPERATOR with vector broadcasting."
+  (lambda (&rest args)
+    (markdown-table-formulas--vectorized-apply operator args)))
 
 (defconst markdown-table-formulas--vectorized-operators
-  '((+ . markdown-table-formulas--v+)
-    (- . markdown-table-formulas--v-)
-    (* . markdown-table-formulas--v*)
-    (/ . markdown-table-formulas--v/)
-    (% . markdown-table-formulas--v%)
-    (1+ . markdown-table-formulas--v1+)
-    (1- . markdown-table-formulas--v1-)
-    (abs . markdown-table-formulas--vabs)
-    (min . markdown-table-formulas--vmin)
-    (max . markdown-table-formulas--vmax)
-    (< . markdown-table-formulas--v<)
-    (> . markdown-table-formulas--v>)
-    (<= . markdown-table-formulas--v<=)
-    (>= . markdown-table-formulas--v>=)
-    (= . markdown-table-formulas--v=)
-    (/= . markdown-table-formulas--v/=)
-    (sqrt . markdown-table-formulas--vsqrt)
-    (expt . markdown-table-formulas--vexpt)
-    (floor . markdown-table-formulas--vfloor)
-    (ceiling . markdown-table-formulas--vceiling)
-    (round . markdown-table-formulas--vround)
-    (truncate . markdown-table-formulas--vtruncate))
+  (let (operators)
+    (dolist (operator '(+ - * / % 1+ 1- abs min max < > <= >= = /=
+                          sqrt expt floor ceiling round truncate))
+      (let ((fn (intern (format "markdown-table-formulas--v%s" operator))))
+        (defalias fn (markdown-table-formulas--vectorized-operator operator)
+          (format "Vectorized `%s' for formula evaluation." operator))
+        (push (cons operator fn) operators)))
+    (nreverse operators))
   "Arithmetic and comparison operators vectorized in formula blocks.")
+
+(defun markdown-table-formulas--walk-form (function form)
+  "Call FUNCTION on nodes in FORM, skipping quoted forms."
+  (cond
+   ((consp form)
+    (unless (memq (car form) '(quote function))
+      (funcall function form)
+      (markdown-table-formulas--walk-form function (car form))
+      (dolist (arg (cdr form))
+        (markdown-table-formulas--walk-form function arg))))
+   (t (funcall function form))))
 
 (defun markdown-table-formulas--collect-reference-symbols (forms)
   "Return @ reference symbols appearing in FORMS."
   (let (syms)
-    (cl-labels
-        ((walk (x)
-           (cond
-            ((symbolp x)
-             (when (markdown-table-formulas--parse-reference x)
-               (push x syms)))
-            ((atom x) nil)
-            ((memq (car x) '(quote function)) nil)
-            (t
-             (walk (car x))
-             (dolist (a (cdr x)) (walk a))))))
-      (dolist (form forms) (walk form)))
+    (dolist (form forms)
+      (markdown-table-formulas--walk-form
+       (lambda (node)
+         (when (and (symbolp node)
+                    (markdown-table-formulas--parse-reference node))
+           (push node syms)))
+       form))
     (delete-dups (nreverse syms))))
 
 (defun markdown-table-formulas--sett-variable-p (sym)
@@ -1326,22 +1265,16 @@ any argument is a vector."
 (defun markdown-table-formulas--collect-sett-variables (forms)
   "Return non-reference variable targets used by `sett' in FORMS."
   (let (vars)
-    (cl-labels
-        ((walk (x)
-           (cond
-            ((atom x) nil)
-            ((memq (car x) '(quote function)) nil)
-            ((eq (car x) 'sett)
-             (let ((args (cdr x)))
-               (when (cl-evenp (length args))
-                 (cl-loop for (target value) on args by #'cddr do
-                          (when (markdown-table-formulas--sett-variable-p target)
-                            (push target vars))
-                          (walk value)))))
-            (t
-             (walk (car x))
-             (dolist (a (cdr x)) (walk a))))))
-      (dolist (form forms) (walk form)))
+    (dolist (form forms)
+      (markdown-table-formulas--walk-form
+       (lambda (node)
+         (when (and (consp node) (eq (car node) 'sett))
+           (let ((args (cdr node)))
+             (when (cl-evenp (length args))
+               (cl-loop for (target _value) on args by #'cddr do
+                        (when (markdown-table-formulas--sett-variable-p target)
+                          (push target vars)))))))
+       form))
     (delete-dups (nreverse vars))))
 
 (defun markdown-table-formulas--transform-sett
@@ -1370,10 +1303,10 @@ context and cell-write count."
                             `(let ((,targetvar ,ref-code))
                                (let* ((markdown-table-formulas--base-cell
                                        (markdown-table-formulas--base-from-reference
-                                        ,ctxvar ,targetvar))
+                                        ,targetvar))
                                       (,valvar
-                                      ,(markdown-table-formulas--transform-form
-                                        value bound-pairs ctxvar countvar)))
+                                       ,(markdown-table-formulas--transform-form
+                                         value bound-pairs ctxvar countvar)))
                                  (setq ,countvar
                                        (+ ,countvar
                                           (markdown-table-formulas--store-reference
@@ -1500,6 +1433,43 @@ context; it defaults to just TABLE."
       (markdown-table-formulas--apply-sort-directives
        table directives (plist-get table :ncols)))
     count))
+
+(defun markdown-table-formulas--evaluate-table-object
+    (tables table text &optional sort-text)
+  "Evaluate TEXT for TABLE among TABLES, sort it, and mark it dirty.
+SORT-TEXT, when non-nil, supplies the full code block for directives.
+Return (COUNT . SORTED)."
+  (let ((count (markdown-table-formulas--evaluate-from-text
+                table text sort-text tables))
+        (sorted (markdown-table-formulas--sort-table table)))
+    (plist-put table :dirty t)
+    (cons count sorted)))
+
+(defun markdown-table-formulas--evaluate-table-by-delimiter
+    (delimiter text &optional sort-text)
+  "Evaluate TEXT for the table at DELIMITER and write all changed tables.
+SORT-TEXT is as in `markdown-table-formulas--evaluate-table-object'.
+Return (COUNT . SORTED)."
+  (save-excursion
+    (markdown-table-formulas--goto-line delimiter)
+    (markdown-table-formulas--enforce-single-sort-marker))
+  (let* ((tables (markdown-table-formulas--collect-all-tables))
+         (table (markdown-table-formulas--find-table-by-delimiter
+                 tables delimiter)))
+    (unless table
+      (markdown-table-formulas--error
+       "Could not find table for formula block"))
+    (let ((result (markdown-table-formulas--evaluate-table-object
+                   tables table text sort-text)))
+      (markdown-table-formulas--write-dirty-tables tables)
+      result)))
+
+(defun markdown-table-formulas--message-evaluated (count sorted)
+  "Report evaluation of COUNT cells and whether the table was SORTED."
+  (message "Evaluated %d formula cell%s%s"
+           count
+           (if (= count 1) "" "s")
+           (if sorted " and sorted table" "")))
 
 ;;; Writing results and alignment
 
@@ -2004,6 +1974,14 @@ Markdown table."
                     (string-blank-p (markdown-table-formulas--line-string j)))
           (setq j (1- j)))
         (when (and (>= j 1)
+                   (markdown-table-formulas--tblfm-heading-p
+                    (markdown-table-formulas--line-string j)))
+          (setq j (1- j))
+          (while (and (>= j 1)
+                      (string-blank-p
+                       (markdown-table-formulas--line-string j)))
+            (setq j (1- j))))
+        (when (and (>= j 1)
                    (markdown-table-formulas--table-line-p
                     (markdown-table-formulas--line-string j)))
           (save-excursion
@@ -2043,31 +2021,16 @@ align, and sort.  Otherwise call ORIG-FUN."
           (save-excursion
             (let* ((info (plist-get context :info))
                    (block (plist-get context :block))
-                   (delimiter (plist-get info :delimiter)))
-              (save-excursion
-                (markdown-table-formulas--goto-line delimiter)
-                (markdown-table-formulas--enforce-single-sort-marker))
-              (let* ((tables (markdown-table-formulas--collect-all-tables))
-                     (table (markdown-table-formulas--find-table-by-delimiter
-                             tables delimiter)))
-                (unless table
-                  (markdown-table-formulas--error
-                   "Could not find table for formula block"))
-                (let* ((block-text (mapconcat #'identity
-                                              (plist-get block :lines) "\n"))
-                       (region-text (buffer-substring-no-properties
-                                     (plist-get context :eval-start)
-                                     (plist-get context :eval-end)))
-                       (count (markdown-table-formulas--evaluate-from-text
-                               table region-text block-text tables))
-                       (sorted (markdown-table-formulas--sort-table table)))
-                  (plist-put table :dirty t)
-                  (when sorted (plist-put table :dirty t))
-                  (markdown-table-formulas--write-dirty-tables tables)
-                  (message "Evaluated %d formula cell%s%s"
-                           count
-                           (if (= count 1) "" "s")
-                           (if sorted " and sorted table" "")))))
+                   (delimiter (plist-get info :delimiter))
+                   (block-text (mapconcat #'identity
+                                          (plist-get block :lines) "\n"))
+                   (region-text (buffer-substring-no-properties
+                                 (plist-get context :eval-start)
+                                 (plist-get context :eval-end)))
+                   (result (markdown-table-formulas--evaluate-table-by-delimiter
+                            delimiter region-text block-text)))
+              (markdown-table-formulas--message-evaluated
+               (car result) (cdr result)))
             nil)
         (markdown-table-formulas-error
          (user-error "%s" (cadr err)))))))
@@ -2082,28 +2045,13 @@ align, and sort.  Otherwise call ORIG-FUN."
   (condition-case err
       (save-excursion
         (let* ((info (markdown-table-formulas--find-table-at-point))
-               (delimiter (plist-get info :delimiter)))
-          (save-excursion
-            (markdown-table-formulas--goto-line delimiter)
-            (markdown-table-formulas--enforce-single-sort-marker))
-          (let* ((tables (markdown-table-formulas--collect-all-tables))
-                 (table (markdown-table-formulas--find-table-by-delimiter
-                         tables delimiter)))
-            (unless table
-              (markdown-table-formulas--error
-               "Could not find table for formula block"))
-            (let* ((text (mapconcat #'identity
-                                    (plist-get info :formula-lines) "\n"))
-                   (count (markdown-table-formulas--evaluate-from-text
-                           table text nil tables))
-                   (sorted (markdown-table-formulas--sort-table table)))
-              (plist-put table :dirty t)
-              (when sorted (plist-put table :dirty t))
-              (markdown-table-formulas--write-dirty-tables tables)
-              (message "Evaluated %d formula cell%s%s"
-                       count
-                       (if (= count 1) "" "s")
-                       (if sorted " and sorted table" ""))))))
+               (delimiter (plist-get info :delimiter))
+               (text (mapconcat #'identity
+                                (plist-get info :formula-lines) "\n"))
+               (result (markdown-table-formulas--evaluate-table-by-delimiter
+                        delimiter text)))
+          (markdown-table-formulas--message-evaluated
+           (car result) (cdr result))))
     (markdown-table-formulas-error
      (user-error "%s" (cadr err)))))
 
@@ -2124,10 +2072,8 @@ align, and sort.  Otherwise call ORIG-FUN."
               (let* ((info (plist-get table :info))
                      (text (mapconcat #'identity
                                       (plist-get info :formula-lines) "\n")))
-                (markdown-table-formulas--evaluate-from-text
-                 table text nil tables)
-                (markdown-table-formulas--sort-table table)
-                (plist-put table :dirty t)))
+                (markdown-table-formulas--evaluate-table-object
+                 tables table text)))
             (markdown-table-formulas--write-dirty-tables tables))
           (message "Evaluated %d table%s"
                    (length selected)
@@ -2146,12 +2092,83 @@ align, and sort.  Otherwise call ORIG-FUN."
   "Face for @ table references in formula blocks."
   :group 'markdown-table-formulas)
 
+(defun markdown-table-formulas--index-variable-names ()
+  "Return names used as row or column fields in dynamic references."
+  (let (names)
+    (save-excursion
+      (goto-char (point-min))
+      (while (re-search-forward markdown-table-formulas--reference-regexp nil t)
+        (let* ((sym (intern (match-string-no-properties 0)))
+               (spec (markdown-table-formulas--dynamic-reference-spec sym))
+               (len (plist-get spec :length))
+               (fields (plist-get spec :fields)))
+          (when spec
+            (cl-loop for field in fields
+                     for i from 0
+                     when (and (eq (car field) :name)
+                               (not (and (= len 3) (= i 0))))
+                     do (push (symbol-name (cdr field)) names)))))
+      names)))
+
+(defun markdown-table-formulas--let-binding-spans (names)
+  "Return sorted (BEG . END) spans of let bindings in NAMES."
+  (let (spans)
+    (save-excursion
+      (goto-char (point-min))
+      (while (re-search-forward "(\\(?:let\\*?\\)\\_>" nil t)
+        (save-excursion
+          (goto-char (match-end 0))
+          (while (progn (skip-chars-forward " \t\n") (forward-comment 1)))
+          (when (eq (char-after) ?\()
+            (forward-char 1)
+            (let (done)
+              (while (not done)
+                (while (progn (skip-chars-forward " \t\n") (forward-comment 1)))
+                (cond
+                 ((or (eobp) (eq (char-after) ?\)))
+                  (setq done t))
+                 (t
+                  (let ((start (point)))
+                    (forward-sexp 1)
+                    (let ((end (point)))
+                      (when (eq (char-after start) ?\()
+                        (save-excursion
+                          (goto-char (1+ start))
+                          (while (progn (skip-chars-forward " \t\n")
+                                        (forward-comment 1)))
+                          (setq start (point))
+                          (unless (memq (char-after) '(?\( ?\)))
+                            (forward-sexp 1)
+                            (setq end (point)))))
+                      (when (member (buffer-substring-no-properties start end)
+                                    names)
+                        (push (cons start end) spans))))))))))))
+    (sort spans (lambda (a b) (< (car a) (car b))))))
+
+(defun markdown-table-formulas--font-lock-let-index-vars (limit)
+  "Match let-bound variables used as dynamic row/column indices.
+LIMIT is the font-lock region end."
+  (let* ((names (markdown-table-formulas--index-variable-names))
+         (spans (and names
+                     (markdown-table-formulas--let-binding-spans names)))
+         (span (cl-find-if (lambda (s)
+                             (and (>= (car s) (point))
+                                  (< (car s) limit)))
+                           spans)))
+    (when span
+      (goto-char (cdr span))
+      (set-match-data (list (car span) (cdr span)))
+      t)))
+
 (define-derived-mode markdown-table-formulas-emacs-lisp-mode emacs-lisp-mode
   "Emacs Lisp mode for table formulas.
-Adds `sett' highlighting equivalent to `setq' and colors @ references."
+Adds `sett' highlighting equivalent to `setq', colors @ references,
+and highlights let variables used as row or column indices."
   (font-lock-add-keywords
    nil `(("\\_<sett\\_>" . font-lock-keyword-face)
          (,markdown-table-formulas--reference-regexp
+          . 'markdown-table-formulas-reference-face)
+         (markdown-table-formulas--font-lock-let-index-vars
           . 'markdown-table-formulas-reference-face))))
 
 (defvar-local markdown-table-formulas--saved-native-fontify 'unset
