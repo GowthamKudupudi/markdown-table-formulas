@@ -14,14 +14,14 @@ Evaluate Elisp formulas in Markdown pipe tables in place using fenced
 ```elisp
 (add-to-list 'load-path "~/path/to/markdown-table-formulas")
 (require 'markdown-table-formulas)
-(add-hook 'markdown-mode-hook #'markdown-table-formulas-mode)
-(add-hook 'gfm-mode-hook #'markdown-table-formulas-mode)
-(add-hook 'markdown-ts-mode-hook #'markdown-table-formulas-mode)
+(add-hook 'markdown-mode-hook #'mtf-mode)
+(add-hook 'gfm-mode-hook #'mtf-mode)
+(add-hook 'markdown-ts-mode-hook #'mtf-mode)
 ```
 
-## Usage
+The `mtf-` prefix is short for **Markdown Table Formulas**.
 
-Put an `elisp` fenced code block under a `#### TBLFM` heading after a Markdown table:
+## Usage
 
 ````markdown
 ### Ledger
@@ -29,7 +29,15 @@ Put an `elisp` fenced code block under a `#### TBLFM` heading after a Markdown t
 |--------|----:|------:|------:|
 | Widget |   2 |    10 |       |
 | Gadget |   3 |    20 |       |
+````
+````markdown
+Put an `elisp` fenced code block under a `#### TBLFM` heading after a Markdown table:
 
+### Ledger
+| Item   | Qty | Price | Total |
+|--------|----:|------:|------:|
+| Widget |   2 |    10 |    20 |
+| Gadget |   3 |    20 |    60 |
 #### TBLFM
 ```elisp
 (sett @@4 (* @@2 @@3))
@@ -38,22 +46,35 @@ Put an `elisp` fenced code block under a `#### TBLFM` heading after a Markdown t
 
 The table body excluding the header is treated as a 2D matrix, with
 rows and columns numbered from 1. The delimiter row and header are not
-part of the matrix.
+part of the matrix. A completely empty bottom row beneath populated
+rows is exempt: it is not included in references, formulas, or sorting,
+and remains blank at the bottom.
 
 References use `@` notation:
 
-- `@6` — current row, column 6 (requires a row context)
 - `@2@6` — current table, body row 2, column 6
 - `@2@` — entire body row 2
-- `@@6` — entire column 6 of the current table
-- `@@` — entire current table body matrix
+- `@6` — entire column 6 of the current table
+- `@@6` — same as `@6`
+- `@` — entire current table body matrix
+- `@@` — same as `@`
 - `@Ledger@2@6` — row 2, column 6 of the table under the nearest heading `Ledger`
 - `@Ledger@@` — entire body matrix of the `Ledger` table
 - `@Ledger@2@` — row 2 of `Ledger`
 - `@Ledger@@6` — column 6 of `Ledger`
 - `@@@6` — column 6 of all tables in the document, flattened in document order
 - Dynamic row/column references: `@row@col` and `@row@3` evaluate Elisp variables as body row/column indices; a literal column number works without binding `col`
-- Relative references: signed integers are offsets from a `sett` target cell, so `(sett @2@3 @-1@+1)` sets cell `@2@3` to the value of cell `@1@4`, and errors if the referenced cell is out of range
+- Signed indices: positive numbers (with or without `+`) count from the top/left, while negative numbers count from the bottom/right; `@-2@1` is row 2 from the bottom, column 1, and `@2@-1` is row 2, last column
+
+The default table has two dimensions: columns are dimension 1 and rows
+are dimension 2. For the current table, a leading empty row dimension
+may be omitted, so `@6` is the same as `@@6` and refers to the whole
+column. A trailing `@` is required for a row (`@2@`) so it is not
+confused with a column index.
+
+A named table is an explicit higher (third) dimension, so all lower
+dimensions must be written even when one is a wildcard: use
+`@Ledger@@6` for column 6, not `@Ledger@6`, which is an error.
 
 Table names come from the nearest heading above each table. All tables
 in the buffer participate in references, including cross-table reads
@@ -70,12 +91,14 @@ Dynamic references use variables in the enclosing Elisp evaluation:
 (let ((row 2))
   (sett @row@3 99))         ; sets @2@3 to 99
 
-(sett @2@3 @-1@+1)          ; sets @2@3 from @1@4
+(sett @-1@1 @+1@+1)         ; sets last row, column 1 from @1@1
 ```
 
 If a table has the same name as the first field in `@name@3`, the named
-table reference takes precedence (table `name`, current row, column 3);
-use a different variable name to avoid that collision.
+table form takes precedence but is missing its lower dimensions, so it
+is an error; use `@name@@3` for column 3 of that table. Otherwise
+`@name@3` is a dynamic cell reference using row variable `name` and
+column 3. Use a different variable name to avoid that collision.
 
 Use `(sett TARGET VALUE)` to write table values or assign calculation
 variables:
@@ -119,23 +142,24 @@ length of the column and is written directly by `(sett @@5 ...)`.
 Ordinary Elisp helpers (`if`, `cl-loop`, `mapcar`, etc.) remain
 available, and explicit vectors use standard `aref`/`length`.
 
-While `markdown-table-formulas-mode` is active, `elisp` code blocks
+While `mtf-mode` is active, `elisp` code blocks
 attached to tables are folded to `...` and fontified using
 `emacs-lisp-mode` syntax highlighting (via markdown-mode's native code
 block fontification). `sett` is highlighted like `setq`. `TAB` on the
-table, `TBLFM` heading, or block toggles folding.
+`TBLFM` heading toggles folding.
 
-Run `C-c C-c` (`markdown-table-formulas-evaluate`) to evaluate the table
+Run `C-c C-c` (`mtf-evaluate`) to evaluate the table
 at point, or run the standard `eval-region` inside the fenced block. Both
 write results back into all modified tables, align them, and apply any
-sorting.
+sorting. Formula, sort, and syntax errors report the failing line in the
+`TBLFM` block, e.g. `TBLFM line 2: ...`.
 
 Commands and keys:
 
-- `C-c C-c` (`markdown-table-formulas-evaluate`) — evaluate the table at point and sort it
-- `C-S-c C-S-c` (`markdown-table-formulas-evaluate-buffer`) — evaluate all tables in the buffer
+- `C-c C-c` (`mtf-evaluate`) — evaluate the table at point and sort it
+- `C-S-c C-S-c` (`mtf-evaluate-buffer`) — evaluate all tables in the buffer
 - `eval-region` — evaluate the formula block and update its table
-- `TAB` — remove stray sort markers and cycle/fold markdown headings
+- `TAB` — toggle a `TBLFM` block on its heading, remove stray sort markers, and cycle/fold markdown headings
 
 ## Sorting
 
@@ -145,49 +169,52 @@ Put `^` (ascending) or `v` (descending) in a column's delimiter cell to
 mark the sort column; sorting keeps the header and delimiter rows fixed
 and preserves the original order for ties.
 
-````markdown
+```markdown
 | Item   | Qty |
 |--------|---^:|
 | Gadget |   4 |
 | Widget |   5 |
 | Bolt   |  10 |
-
-#### TBLFM
-```elisp
-(deftsort @@2 (cell)
-  (string-to-number cell))
 ```
-````
 
 Here `^` on the `Qty` column marks ascending sort. To sort descending
 on another column, put `v` on that column:
 
-````markdown
+```markdown
 | Item   | Qty |
 |-------v|----:|
 | Widget |   5 |
 | Gadget |   4 |
 | Bolt   |  10 |
+```
 
+### custom comparator with deftsort
+````markdown
+| Item   | Qty | date     |
+|--------|----:|---------^|
+| Bolt   |  10 | 1/1/27   |
+| Widget |   5 | 1/2/26   |
+| Gadget |   4 | 31/12/26 |
+````
+notice the sort by date column wrongly sorted; deftsort rescues!
+````markdown
+| Item   | Qty | date     |
+|--------|----:|---------^|
+| Widget |   5 | 1/2/26   |
+| Gadget |   4 | 31/12/26 |
+| Bolt   |  10 | 1/1/27   |
 #### TBLFM
 ```elisp
-(deftsort @@1 (cell)
-  (string-to-char cell))
+(deftsort 3 (cell)
+  (let ((v (sscan "%d/%d/%d" cell)))
+    (+ (nth 0 v) (* 31 (nth 1 v)) (* 12 31 (nth 2 v)))))
 ```
 ````
-
-The function name selects what to sort:
-
-- `(deftsort @@COL (cell) ...)` sorts body rows by column `COL`.
-- `(deftsort @ROW@ (cell) ...)` sorts columns by body row `ROW`.
-- `(deftsort @@COL@ROW (cell) ...)` sorts body rows from row `ROW` onward by column `COL`.
-- `(deftsort @ROW@@COL (cell) ...)` sorts columns from column `COL` onward by body row `ROW`.
-
 The function takes the raw cell string and must return a number. For
 date sorting, use `sscan` inside a normal function body:
 
 ```elisp
-(deftsort @@1 (cell)
+(deftsort 1 (cell)
   (let ((v (sscan "%d/%d/%d" cell)))
     (+ (nth 0 v) (* 31 (nth 1 v)) (* 12 31 (nth 2 v)))))
 ```
