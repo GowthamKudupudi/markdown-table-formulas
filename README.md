@@ -6,8 +6,9 @@
 	<img src="https://raw.githubusercontent.com/GowthamKudupudi/Texject/refs/heads/master/img/reddit.svg" style="height:10mm;" align="absmiddle"/></a>
 </span></h1>
 
-Evaluate Elisp formulas in Markdown pipe tables in place using fenced
-`elisp` code blocks, without converting to Org mode.
+Evaluate formulas in Markdown pipe tables in place using fenced
+`elisp`, `a1-tblfm`, and `org-tblfm` code blocks or `TBLFM` HTML
+comments, without converting to Org mode.
 
 ## Installation
 
@@ -21,10 +22,88 @@ Evaluate Elisp formulas in Markdown pipe tables in place using fenced
 
 The `mtf-` prefix is short for **Markdown Table Formulas**.
 
-## Usage
+## A1 and Org-style formulas
+
+`a1-tblfm` blocks use spreadsheet A1 references and ranges, while
+`org-tblfm` blocks use Org table references and ranges. Both support
+formulas separated by `;`, `::`, or separate lines.
 
 ````markdown
-### Ledger
+### Inventory
+| Item   | Qty | Price | Total |
+|--------|----:|------:|------:|
+| Widget |   2 |    10 |       |
+| Gadget |   3 |    20 |       |
+| Total  |     |       |       |
+<!--TBLFM:
+D2=B2*C2;
+D3=B3*C3;
+D4=SUM(D2:D3)
+-->
+````
+
+The equivalent Org-style block can use column or explicit references:
+
+````markdown
+<!--TBLFM: $4=$2*$3-->
+````
+
+References and destinations include:
+
+- A1-style: `B2`, ranges `B2:B4`, and range destinations `C2:D3=A2+B2`
+- Org-style: `@2$3`, `@2$3..@4$4`, `@2$3..+2+1`, `@<$1`, `@>$5`, `$2`, `@+0`, `@-1`
+- Column-only destinations such as `$4=$2*$3`
+- Variables and ranges:
+
+````markdown
+```org-tblfm
+varQty=$2
+varRange=@2$3..@4$4
+@2$5=sum(varQty)
+@3$5=rows(varRange)
+@4$5=cols(varRange)
+```
+````
+
+In a variable expression `$2` is the whole body column; use `@+0$2`
+for the current row's cell.
+
+Remote tables are named by the nearest preceding heading:
+
+````markdown
+#### TBLFM
+```org-tblfm
+@2$2=vsum(remote(Ledger, @2$5..@>$5))
+```
+````
+
+Functions include `SUM`, `VSUM`, `AVERAGE`, `MIN`, `MAX`, `COUNT`,
+`ROUND`, `ABS`, `IF`, `IFERROR`, `IFS`, `SWITCH`, `AND`, `OR`, `NOT`,
+`ROWS`, `COLS`, `INDEX`, `TRANSPOSE`, `CUMSUM`, `CONCAT`, `LEN`,
+`UPPER`, `LOWER`, and `TRIM`.
+
+A table may combine several fences, including `elisp` fences. With
+`(setq mtf-elisp-enabled t)`:
+
+````markdown
+#### TBLFM
+```org-tblfm
+@2$3=@2$1+@2$2
+```
+
+```elisp
+(sett @1@4 (* @1@3 10))
+```
+````
+
+Each fence runs in definition order, so the `elisp` block sees the
+value written by the preceding `org-tblfm` block. While
+`mtf-elisp-enabled` is nil, `elisp` fences are skipped.
+
+## elisp TBLFM
+
+````markdown
+### Inventory
 | Item   | Qty | Price | Total |
 |--------|----:|------:|------:|
 | Widget |   2 |    10 |       |
@@ -33,18 +112,31 @@ The `mtf-` prefix is short for **Markdown Table Formulas**.
 Put an `elisp` fenced code block under a `#### TBLFM` heading after a Markdown
 table and do `C-c C-c`:
 ````markdown
-### Ledger
+### Inventory
 | Item   | Qty | Price | Total |
 |--------|----:|------:|------:|
 | Widget |   2 |    10 |    20 |
 | Gadget |   3 |    20 |    60 |
 #### TBLFM
 ```elisp
-(sett @4 (* @2 @3))
+(sett @-1 (* @2 @3))
 ```
 ````
 
-The table body excluding the header is treated as a 2D matrix, with
+Formula fences after a table may be `elisp`, `a1-tblfm`, or
+`org-tblfm`. Put them under a `#### TBLFM` heading so they fold; a
+fence without a heading still evaluates but remains unfolded. If
+several fences or comments follow a table they run in definition
+order, so a later block sees cells written by an earlier block.
+
+- `elisp` blocks contain arbitrary Elisp with the `@` references and
+  `sett` described below. They are **disabled by default**; don't run them in
+  untrusted markdown. Do `(setq mtf-elisp-enabled t)` to evaluate them.
+- `a1-tblfm` and `org-tblfm` blocks and `TBLFM` HTML comments contain
+  spreadsheet-style formulas that are always evaluated.
+
+The `@` reference model below applies to `elisp` blocks. The table
+body excluding the header is treated as a 2D matrix, with
 rows and columns numbered from 1. The delimiter row and header are not
 part of the matrix. A completely empty bottom row beneath populated
 rows is exempt: it is not included in references, formulas, or sorting,
@@ -142,29 +234,38 @@ length of the column and is written directly by `(sett @@5 ...)`.
 Ordinary Elisp helpers (`if`, `cl-loop`, `mapcar`, etc.) remain
 available, and explicit vectors use standard `aref`/`length`.
 
-While `mtf-mode` is active, `elisp` code blocks
-attached to tables are folded to `...` and fontified using
-`emacs-lisp-mode` syntax highlighting (via markdown-mode's native code
-block fontification). `sett` is highlighted like `setq`. `TAB` on the
-`TBLFM` heading toggles folding.
+While `mtf-mode` is active, formula code blocks attached to tables
+(`elisp`, `a1-tblfm`, and `org-tblfm`) are folded with built-in
+hideshow (`hs-minor-mode`) when they belong to a `#### TBLFM` heading
+and fontified using syntax highlighting (via markdown-mode's native
+code block fontification). `TBLFM` comments are fontified as well.
+`sett` is highlighted like `setq`. `TBLFM` comments are folded on mode
+start with hideshow even when they have no `#### TBLFM` heading; `TAB`
+anywhere in a comment toggles it. `TAB` on a `TBLFM` heading toggles
+all formula blocks under that heading, including following blocks that
+have no heading of their own. Fenced blocks with no `TBLFM` heading
+remain unfolded.
 
-Run `C-c C-c` (`mtf-evaluate`) to evaluate the table
-at point, or run the standard `eval-region` inside the fenced block. Both
-write results back into all modified tables, align them, and apply any
-sorting. Formula, sort, and syntax errors report the failing line in the
-`TBLFM` block, e.g. `TBLFM line 2: ...`.
+Run `C-c C-c` (`mtf-evaluate`) to evaluate the formula blocks for the
+table at point, or run the standard `eval-region` inside a formula
+block or comment. Both write results back into all modified tables,
+align them, and apply any sorting. Formula, sort, and syntax errors
+report the failing line in the block, e.g. `TBLFM line 2: ...`.
+Evaluating an `elisp` block is an error or a no-op while
+`mtf-elisp-enabled` is nil.
 
 Commands and keys:
 
 - `C-c C-c` (`mtf-evaluate`) — evaluate the table at point and sort it
 - `C-S-c C-S-c` (`mtf-evaluate-buffer`) — evaluate all tables in the buffer
-- `eval-region` — evaluate the formula block and update its table
-- `TAB` — toggle a `TBLFM` block on its heading, remove stray sort markers, and cycle/fold markdown headings
+- `eval-region` — evaluate the formula block or comment and update its table
+- `TAB` — toggle formula blocks on a `TBLFM` heading, remove stray sort markers, and cycle/fold markdown headings
 
 ## Sorting
 
 Sorting uses quicksort and runs after formulas are evaluated. Sort
-directives use `deftsort` in the same fenced `elisp` block.
+directives use `def-tsort-lt` in a fenced `elisp` block and require
+`mtf-elisp-enabled` to be non-nil.
 Put `^` (ascending) or `v` (descending) in a column's delimiter cell to
 mark the sort column; sorting keeps the header and delimiter rows fixed
 and preserves the original order for ties.
@@ -188,7 +289,7 @@ on another column, put `v` on that column:
 | Bolt   |  10 |
 ```
 
-### custom comparator with deftsort
+### Custom comparator with def-tsort-lt
 ````markdown
 | Item   | Qty | date     |
 |--------|----:|---------^|
@@ -196,7 +297,7 @@ on another column, put `v` on that column:
 | Widget |   5 | 1/2/26   |
 | Gadget |   4 | 31/12/26 |
 ````
-notice the sort by date column wrongly sorted; deftsort rescues!
+notice the sort by date column wrongly sorted; `def-tsort-lt` rescues!
 ````markdown
 | Item   | Qty | date     |
 |--------|----:|---------^|
@@ -205,18 +306,25 @@ notice the sort by date column wrongly sorted; deftsort rescues!
 | Bolt   |  10 | 1/1/27   |
 #### TBLFM
 ```elisp
-(deftsort 3 (cell)
-  (let ((v (sscan "%d/%d/%d" cell)))
-    (+ (nth 0 v) (* 31 (nth 1 v)) (* 12 31 (nth 2 v)))))
+(def-tsort-lt 3 (tcell bcell)
+  (let ((a (sscan "%d/%d/%d" tcell))
+        (b (sscan "%d/%d/%d" bcell)))
+    (< (+ (nth 0 a) (* 31 (nth 1 a)) (* 12 31 (nth 2 a)))
+       (+ (nth 0 b) (* 31 (nth 1 b)) (* 12 31 (nth 2 b))))))
 ```
 ````
-The function takes the raw cell string and must return a number. For
-date sorting, use `sscan` inside a normal function body:
+The comparator receives the raw cell strings as `tcell` and `bcell` and
+must return non-nil when `tcell` should sort before `bcell`. A `v`
+delimiter marker reverses the comparator order.
+
+For date sorting, use `sscan` inside the comparator body:
 
 ```elisp
-(deftsort 1 (cell)
-  (let ((v (sscan "%d/%d/%d" cell)))
-    (+ (nth 0 v) (* 31 (nth 1 v)) (* 12 31 (nth 2 v)))))
+(def-tsort-lt 1 (tcell bcell)
+  (let ((a (sscan "%d/%d/%d" tcell))
+        (b (sscan "%d/%d/%d" bcell)))
+    (< (+ (nth 0 a) (* 31 (nth 1 a)) (* 12 31 (nth 2 a)))
+       (+ (nth 0 b) (* 31 (nth 1 b)) (* 12 31 (nth 2 b))))))
 ```
 
 `sscan` parses C-style conversions such as `%d` and returns a list of
