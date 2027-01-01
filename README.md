@@ -22,31 +22,34 @@ comments, without converting to Org mode.
 
 The `mtf-` prefix is short for **Markdown Table Formulas**.
 
-## A1 and Org-style formulas
+## Org-style and A1 formulas
 
-`a1-tblfm` blocks use spreadsheet A1 references and ranges, while
-`org-tblfm` blocks use Org table references and ranges. Both support
-formulas separated by `;`, `::`, or separate lines.
-
+A 
+````markdown
+| Item   | Qty | Price | Total |
+|--------|----:|------:|------:|
+| Widget |   2 |   100 |       |
+| Gadget |   3 |    20 |       |
+````
+Put an `<!--TBLFM: -->` tag after the table and do `C-c C-c`:
 ````markdown
 ### Inventory
 | Item   | Qty | Price | Total |
 |--------|----:|------:|------:|
-| Widget |   2 |    10 |       |
-| Gadget |   3 |    20 |       |
-| Total  |     |       |       |
+| Widget |   2 |   100 |   200 |
+| Gadget |   3 |    20 |    60 |
+<!--TBLFM: $4=$2*$3-->
+````
+
+The equivalent A1-style block can use column or explicit references:
+````markdown
 <!--TBLFM:
 D2=B2*C2;
 D3=B3*C3;
-D4=SUM(D2:D3)
 -->
 ````
 
-The equivalent Org-style block can use column or explicit references:
-
-````markdown
-<!--TBLFM: $4=$2*$3-->
-````
+formulas separated by `;`, `::`, or separate lines.
 
 References and destinations include:
 
@@ -54,6 +57,9 @@ References and destinations include:
 - Org-style: `@2$3`, `@2$3..@4$4`, `@2$3..+2+1`, `@<$1`, `@>$5`, `$2`, `@+0`, `@-1`
 - Column-only destinations such as `$4=$2*$3`
 - Variables and ranges:
+
+`a1-tblfm` blocks use spreadsheet A1 references and ranges, while
+`org-tblfm` blocks use Org table references and ranges. Both support
 
 ````markdown
 ```org-tblfm
@@ -82,8 +88,7 @@ Functions include `SUM`, `VSUM`, `AVERAGE`, `MIN`, `MAX`, `COUNT`,
 `ROWS`, `COLS`, `INDEX`, `TRANSPOSE`, `CUMSUM`, `CONCAT`, `LEN`,
 `UPPER`, `LOWER`, and `TRIM`.
 
-A table may combine several fences, including `elisp` fences. With
-`(setq mtf-elisp-enabled t)`:
+A table may combine several fences, including `elisp` fences:
 
 ````markdown
 #### TBLFM
@@ -98,7 +103,8 @@ A table may combine several fences, including `elisp` fences. With
 
 Each fence runs in definition order, so the `elisp` block sees the
 value written by the preceding `org-tblfm` block. While
-`mtf-elisp-enabled` is nil, `elisp` fences are skipped.
+`mtf-elisp-enabled` is nil, `elisp` fences are skipped. A `#### TBLFM` heading
+helps un/folding TBLFM block and its folded by default, Tab unfolds it.
 
 ## elisp TBLFM
 
@@ -106,18 +112,8 @@ value written by the preceding `org-tblfm` block. While
 ### Inventory
 | Item   | Qty | Price | Total |
 |--------|----:|------:|------:|
-| Widget |   2 |    10 |       |
-| Gadget |   3 |    20 |       |
-````
-Put an `elisp` fenced code block under a `#### TBLFM` heading after a Markdown
-table and do `C-c C-c`:
-````markdown
-### Inventory
-| Item   | Qty | Price | Total |
-|--------|----:|------:|------:|
 | Widget |   2 |    10 |    20 |
 | Gadget |   3 |    20 |    60 |
-#### TBLFM
 ```elisp
 (sett @-1 (* @2 @3))
 ```
