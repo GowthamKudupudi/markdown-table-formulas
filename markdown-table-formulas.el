@@ -1642,57 +1642,320 @@ broadcast to all EXPECTED elements."
        (mtf--error
         "Cannot assign to reference shape: %S" shape)))))
 
-(defun mtf--sscan (format string)
-  "Parse STRING according to scanf-like FORMAT and return a list of values.
-Supported conversions are %d, %i, %u, %f, %e, %g, %s, %c and %%."
-  (let ((i 0) (len (length format))
-        (re "") kinds)
+(defconst mtf--sscan-space-chars
+  '(?\s ?\t ?\n ?\v ?\f ?\r))
+
+(defconst mtf--sscan-integer-res
+  '((?d . "[-+]?[0-9]+")
+    (?u . "[-+]?[0-9]+")
+    (?o . "[-+]?[0-7]+")
+    (?x . "[-+]?\\(?:0[xX]\\)?[0-9a-fA-F]+")
+    (?X . "[-+]?\\(?:0[xX]\\)?[0-9a-fA-F]+")
+    (?i . "[-+]?\\(?:0[xX][0-9a-fA-F]+\\|0[0-7]*\\|[1-9][0-9]*\\)")))
+
+(defconst mtf--sscan-float-re
+  (concat
+   "[-+]?\\(?:"
+   "0[xX]\\(?:[0-9a-fA-F]+\\(?:\\.[0-9a-fA-F]*\\)?\\|\\.[0-9a-fA-F]+\\)\\(?:[pP][-+]?[0-9]+\\)?"
+   "\\|"
+   "\\(?:[0-9]+\\(?:\\.[0-9]*\\)?\\|\\.[0-9]+\\)\\(?:[eE][-+]?[0-9]+\\)?"
+   "\\|"
+   "[iI][nN][fF]\\(?:[iI][nN][iI][tT][yY]\\)?"
+   "\\|"
+   "[nN][aA][nN]\\(?:[(][0-9A-Za-z_]*[)]\\)?"
+   "\\)"))
+
+(defvar mtf--sscan-format-cache (make-hash-table :test #'equal))
+
+(defun mtf--sscan-compile-scanset (format i)
+  "Parse a scanset in FORMAT starting at I, just after `['.
+Return (NEW-INDEX . SCANSET)."
+  (let ((len (length format))
+        (negative nil)
+        ranges
+        closed)
+    (when (and (< i len) (eq (aref format i) ?^))
+      (setq negative t)
+      (setq i (1+ i)))
+    (when (and (< i len) (eq (aref format i) ?\]))
+      (push (cons ?\] ?\]) ranges)
+      (setq i (1+ i)))
+    (while (and (< i len) (not closed))
+      (let ((ch (aref format i)))
+        (cond
+         ((eq ch ?\])
+          (setq closed t)
+          (setq i (1+ i)))
+         ((and (< (+ i 2) len)
+               (eq (aref format (+ i 1)) ?-)
+               (not (eq (aref format (+ i 2)) ?\])))
+          (let ((end (aref format (+ i 2))))
+            (if (<= ch end)
+                (push (cons ch end) ranges)
+              (push (cons ch ch) ranges)
+              (push (cons ?- ?-) ranges)
+              (push (cons end end) ranges))
+            (setq i (+ i 3))))
+         (t
+          (push (cons ch ch) ranges)
+          (setq i (1+ i))))))
+    (unless closed
+      (mtf--error "Unterminated scanset in sscan format"))
+    (cons i (cons negative (nreverse ranges)))))
+
+(defun mtf--sscan-compile (format)
+  "Compile scanf-like FORMAT into a list of tokens."
+  (let ((i 0)
+        (len (length format))
+        tokens)
     (while (< i len)
       (let ((c (aref format i)))
         (cond
+         ((memq c mtf--sscan-space-chars)
+          (while (and (< i len)
+                      (memq (aref format i) mtf--sscan-space-chars))
+            (setq i (1+ i)))
+          (push '(space) tokens))
          ((eq c ?%)
           (setq i (1+ i))
           (when (>= i len)
             (mtf--error "Trailing %% in sscan format"))
-          (let ((spec (aref format i)))
-            (pcase spec
-              (?% (setq re (concat re "%")))
-              ((or ?d ?i)
-               (setq re (concat re "\\([-+]?[0-9]+\\)"))
-               (push 'number kinds))
-              (?u
-               (setq re (concat re "\\([0-9]+\\)"))
-               (push 'number kinds))
-              ((or ?f ?e ?g ?E ?G)
-               (setq re (concat re "\\([-+]?\\(?:[0-9]+\\(?:\\.[0-9]*\\)?\\|\\.[0-9]+\\)\\(?:[eE][-+]?[0-9]+\\)?\\)"))
-               (push 'number kinds))
-              (?s
-               (setq re (concat re "\\([^ \t\n\r]+\\)"))
-               (push 'string kinds))
-              (?c
-               (setq re (concat re "\\(.\\)"))
-               (push 'string kinds))
-              (_ (mtf--error
-                  "Unsupported sscan conversion: %%%c" spec))))
-          (setq i (1+ i)))
-         ((memq c '(?\s ?\t ?\n ?\r))
-          (while (and (< i len)
-                      (memq (aref format i) '(?\s ?\t ?\n ?\r)))
-            (setq i (1+ i)))
-          (setq re (concat re "[ \t\n\r]*")))
+          (if (eq (aref format i) ?%)
+              (progn
+                (push (list 'lit ?%) tokens)
+                (setq i (1+ i)))
+            (let ((suppress nil)
+                  (width nil))
+              (when (and (< i len) (eq (aref format i) ?*))
+                (setq suppress t)
+                (setq i (1+ i)))
+              (when (and (< i len)
+                         (>= (aref format i) ?0)
+                         (<= (aref format i) ?9))
+                (let ((start i))
+                  (while (and (< i len)
+                              (>= (aref format i) ?0)
+                              (<= (aref format i) ?9))
+                    (setq i (1+ i)))
+                  (setq width (string-to-number
+                               (substring format start i)))
+                  (when (<= width 0)
+                    (mtf--error
+                     "Invalid field width in sscan format"))))
+              (when (< i len)
+                (pcase (aref format i)
+                  (?h
+                   (setq i (1+ i))
+                   (when (and (< i len) (eq (aref format i) ?h))
+                     (setq i (1+ i))))
+                  (?l
+                   (setq i (1+ i))
+                   (when (and (< i len) (eq (aref format i) ?l))
+                     (setq i (1+ i))))
+                  ((or ?j ?z ?t ?L)
+                   (setq i (1+ i)))))
+              (when (>= i len)
+                (mtf--error "Trailing %% in sscan format"))
+              (let ((spec (aref format i)))
+                (setq i (1+ i))
+                (cond
+                 ((eq spec ?\[)
+                  (let ((parsed (mtf--sscan-compile-scanset format i)))
+                    (setq i (car parsed))
+                    (push (list 'conv ?\[ suppress width (cdr parsed))
+                          tokens)))
+                 ((memq spec '(?d ?i ?u ?o ?x ?X
+                               ?f ?F ?e ?E ?g ?G ?a ?A
+                               ?s ?c ?n))
+                  (push (list 'conv spec suppress width) tokens))
+                 (t
+                  (mtf--error
+                   "Unsupported sscan conversion: %%%c" spec)))))))
          (t
-          (setq re (concat re (regexp-quote (char-to-string c))))
+          (push (list 'lit c) tokens)
           (setq i (1+ i))))))
-    (let ((s (string-trim string)))
-      (when (string-match (concat "\\`" re) s)
-        (let ((idx 1))
-          (mapcar (lambda (kind)
-                    (prog1
-                        (if (eq kind 'number)
-                            (string-to-number (match-string idx s))
-                          (match-string idx s))
-                      (setq idx (1+ idx))))
-                  (nreverse kinds)))))))
+    (nreverse tokens)))
+
+(defun mtf--sscan-int-base (text)
+  "Return the integer base for a `%i' field TEXT."
+  (let ((i 0) (len (length text)))
+    (when (and (< i len) (memq (aref text i) '(?+ ?-)))
+      (setq i (1+ i)))
+    (cond
+     ((and (<= (+ i 2) len)
+           (eq (aref text i) ?0)
+           (memq (aref text (1+ i)) '(?x ?X)))
+      16)
+     ((and (< i len) (eq (aref text i) ?0))
+      8)
+     (t 10))))
+
+(defun mtf--sscan-parse-integer (text base)
+  "Parse integer TEXT in BASE."
+  (let ((i 0) (len (length text)) (sign 1))
+    (when (and (< i len) (memq (aref text i) '(?+ ?-)))
+      (when (eq (aref text i) ?-)
+        (setq sign -1))
+      (setq i (1+ i)))
+    (when (and (= base 16)
+               (<= (+ i 2) len)
+               (eq (aref text i) ?0)
+               (memq (aref text (1+ i)) '(?x ?X)))
+      (setq i (+ i 2)))
+    (* sign (string-to-number (substring text i) base))))
+
+(defun mtf--sscan-hex-digit (ch)
+  "Return the numeric value of hex digit CH."
+  (cond
+   ((and (>= ch ?0) (<= ch ?9)) (- ch ?0))
+   ((and (>= ch ?a) (<= ch ?f)) (+ 10 (- ch ?a)))
+   (t (+ 10 (- ch ?A)))))
+
+(defun mtf--sscan-parse-hex-float (body)
+  "Parse hex floating-point BODY beginning with `0x' or `0X'."
+  (let* ((s (substring body 2))
+         (p (string-match "[pP]" s))
+         (mantissa (if p (substring s 0 p) s))
+         (exponent (if p (string-to-number (substring s (1+ p))) 0))
+         (dot (string-match "\\." mantissa))
+         (int-part (if dot (substring mantissa 0 dot) mantissa))
+         (frac-part (if dot (substring mantissa (1+ dot)) ""))
+         (value 0.0))
+    (dotimes (i (length int-part))
+      (setq value (+ (* value 16.0)
+                     (mtf--sscan-hex-digit (aref int-part i)))))
+    (let ((scale (/ 1.0 16.0)))
+      (dotimes (i (length frac-part))
+        (setq value (+ value
+                       (* (mtf--sscan-hex-digit (aref frac-part i)) scale)))
+        (setq scale (/ scale 16.0))))
+    (* value (expt 2.0 exponent))))
+
+(defun mtf--sscan-parse-float (text)
+  "Parse floating-point TEXT."
+  (let* ((i 0)
+         (len (length text))
+         (sign 1))
+    (when (and (< i len) (memq (aref text i) '(?+ ?-)))
+      (when (eq (aref text i) ?-)
+        (setq sign -1))
+      (setq i (1+ i)))
+    (let* ((body (substring text i))
+           (lower (downcase body)))
+      (cond
+       ((string-prefix-p "inf" lower)
+        (string-to-number (if (< sign 0) "-1.0e+INF" "1.0e+INF")))
+       ((string-prefix-p "nan" lower)
+        (string-to-number "0.0e+NaN"))
+       ((string-prefix-p "0x" lower)
+        (* sign (mtf--sscan-parse-hex-float body)))
+       (t
+        (float (string-to-number text)))))))
+
+(defun mtf--sscan-scanset-p (ch scanset)
+  "Return non-nil when CH is matched by compiled SCANSET."
+  (let* ((negated (car scanset))
+         (found (cl-some (lambda (range)
+                           (and (<= (car range) ch)
+                                (<= ch (cdr range))))
+                         (cdr scanset))))
+    (if negated (not found) found)))
+
+(defun mtf--sscan-match-at (string pos end re)
+  "Match RE at POS before END in STRING, returning matched text or nil."
+  (let* ((sub (substring string pos end))
+         (case-fold-search nil))
+    (when (string-match (concat "\\`" re) sub)
+      (match-string 0 sub))))
+
+(defun mtf--sscan-scan (tokens string)
+  "Scan STRING according to compiled TOKENS.
+Return a list of parsed values, or nil on failure."
+  (let ((pos 0) (len (length string)) values failed)
+    (while (and tokens (not failed))
+      (let ((token (pop tokens)))
+        (pcase (car token)
+          ('space
+           (while (and (< pos len)
+                       (memq (aref string pos) mtf--sscan-space-chars))
+             (setq pos (1+ pos))))
+          ('lit
+           (let ((ch (cadr token)))
+             (if (and (< pos len) (eq (aref string pos) ch))
+                 (setq pos (1+ pos))
+               (setq failed t))))
+          ('conv
+           (let* ((spec (nth 1 token))
+                  (suppress (nth 2 token))
+                  (width (nth 3 token))
+                  (extra (nth 4 token))
+                  (value nil)
+                  (matched t))
+             (cond
+              ((eq spec ?n)
+               (setq value pos))
+              ((eq spec ?c)
+               (let ((n (or width 1)))
+                 (if (<= (+ pos n) len)
+                     (setq value (substring string pos (+ pos n))
+                           pos (+ pos n))
+                   (setq matched nil))))
+              ((eq spec ?\[)
+               (let* ((limit (or width (- len pos)))
+                      (end (min len (+ pos limit)))
+                      (start pos))
+                 (while (and (< pos end)
+                             (mtf--sscan-scanset-p
+                              (aref string pos) extra))
+                   (setq pos (1+ pos)))
+                 (if (> pos start)
+                     (setq value (substring string start pos))
+                   (setq matched nil))))
+              (t
+               (while (and (< pos len)
+                           (memq (aref string pos) mtf--sscan-space-chars))
+                 (setq pos (1+ pos)))
+               (let* ((end (if width (min len (+ pos width)) len))
+                      (re (cond
+                           ((eq spec ?s) "[^ \t\n\v\f\r]+")
+                           ((memq spec '(?f ?F ?e ?E ?g ?G ?a ?A))
+                            mtf--sscan-float-re)
+                           (t (cdr (assq spec mtf--sscan-integer-res)))))
+                      (text (and re (mtf--sscan-match-at string pos end re))))
+                 (if (null text)
+                     (setq matched nil)
+                   (setq pos (+ pos (length text))
+                         value (cond
+                                ((eq spec ?s) text)
+                                ((memq spec '(?f ?F ?e ?E ?g ?G ?a ?A))
+                                 (mtf--sscan-parse-float text))
+                                ((eq spec ?i)
+                                 (mtf--sscan-parse-integer
+                                  text (mtf--sscan-int-base text)))
+                                ((memq spec '(?x ?X))
+                                 (mtf--sscan-parse-integer text 16))
+                                ((eq spec ?o)
+                                 (mtf--sscan-parse-integer text 8))
+                                (t
+                                 (mtf--sscan-parse-integer text 10))))))))
+             (if matched
+                 (unless suppress
+                   (push value values))
+               (setq failed t)))))))
+    (unless failed
+      (nreverse values))))
+
+(defun mtf--sscan (format string)
+  "Parse STRING according to scanf-like FORMAT and return a list of values.
+Supported conversions include %d, %i, %u, %o, %x, %X, %f, %F, %e, %E,
+%g, %G, %a, %A, %s, %c, %n, and %[...] scansets, with optional `*'
+suppression, field widths, length modifiers, and literal %%.  Return nil
+when parsing fails."
+  (let ((tokens (gethash format mtf--sscan-format-cache 'missing)))
+    (when (eq tokens 'missing)
+      (setq tokens (mtf--sscan-compile format))
+      (puthash format tokens mtf--sscan-format-cache))
+    (mtf--sscan-scan tokens string)))
 
 (defalias 'mtf-sscan #'mtf--sscan)
 (defalias 'sscan #'mtf--sscan)

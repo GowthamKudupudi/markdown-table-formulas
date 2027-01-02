@@ -313,21 +313,14 @@ The comparator receives the raw cell strings as `tcell` and `bcell` and
 must return non-nil when `tcell` should sort before `bcell`. A `v`
 delimiter marker reverses the comparator order.
 
-For date sorting, use `sscan` inside the comparator body:
-
-```elisp
-(def-tsort-lt 1 (tcell bcell)
-  (let ((a (sscan "%d/%d/%d" tcell))
-        (b (sscan "%d/%d/%d" bcell)))
-    (< (+ (nth 0 a) (* 31 (nth 1 a)) (* 12 31 (nth 2 a)))
-       (+ (nth 0 b) (* 31 (nth 1 b)) (* 12 31 (nth 2 b))))))
-```
-
 `sscan` parses C-style conversions such as `%d` and returns a list of
 values, or `nil` when parsing fails.
 
 Only one column sort marker is kept at a time: marking another column
 replaces the previous marker, and `TAB` removes extra markers.
+
+## In action
+- https://texject.ferryfair.com/#Benchmarks
 
 <img src="https://assets.nano.org/img/badge-blue.svg" style="width:7mm;position:relative;bottom:-1mm"/> XNO
 [nano_3i6jsqrbeyr35yxr1htdhkpfksz7amx77589h13waj3reaziwxrjsk75z8q7](img/xno.jpg)
