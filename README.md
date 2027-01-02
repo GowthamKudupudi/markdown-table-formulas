@@ -322,6 +322,7 @@ replaces the previous marker, and `TAB` removes extra markers.
 ## In action
 - https://texject.ferryfair.com/#Benchmarks
 
+## Buy me some buffalo milk :)
 <img src="https://assets.nano.org/img/badge-blue.svg" style="width:7mm;position:relative;bottom:-1mm"/> XNO
 [nano_3i6jsqrbeyr35yxr1htdhkpfksz7amx77589h13waj3reaziwxrjsk75z8q7](img/xno.jpg)
 
